@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Teleprompter — read your script at a set pace</title>
+<meta name="description" content="A free browser teleprompter. Paste a script, set your words-per-minute, and it scrolls at exactly the pace you need. Nothing is uploaded.">
+<meta name="theme-color" content="#0C0E13">
+<meta property="og:title" content="Teleprompter">
+<meta property="og:description" content="Paste a script, set your pace, and read to camera. Runs entirely in your browser.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230C0E13'/><path d='M7 13V8h5M25 13V8h-5' stroke='%23E8A33D' stroke-width='2.5' fill='none'/><rect x='6' y='17' width='20' height='2' fill='%23E8A33D'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600&family=Barlow+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --stage:#0C0E13;
+    --ink:#12151C;
+    --paper:#F2EEE6;
+    --dim:#7C8496;
+    --tally:#E8A33D;
+    --line:#232833;
+    --ok:#6FBF9B;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--stage);
+    color:var(--paper);
+    font-family:'Archivo',system-ui,sans-serif;
+    overflow:hidden;
+  }
+  .label{
+    font-family:'Barlow Condensed',system-ui,sans-serif;
+    text-transform:uppercase;
+    letter-spacing:.14em;
+    font-size:12px;
+    font-weight:600;
+    color:var(--dim);
+  }
+
+  /* ---------- setup screen ---------- */
+  #setup{
+    height:100%;
+    display:grid;
+    grid-template-rows:auto 1fr auto auto;
+    max-width:940px;
+    margin:0 auto;
+    padding:28px 24px 22px;
+    gap:18px;
+  }
+  .masthead{display:flex;align-items:baseline;gap:14px;border-bottom:1px solid var(--line);padding-bottom:14px}
+  .masthead h1{
+    font-family:'Barlow Condensed',sans-serif;
+    font-size:26px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;
+  }
+  .lamp{width:9px;height:9px;border-radius:50%;background:var(--line);align-self:center}
+  .lamp.on{background:var(--tally);box-shadow:0 0 12px var(--tally)}
+
+  #script{
+    width:100%;height:100%;resize:none;
+    background:var(--ink);
+    border:1px solid var(--line);
+    border-radius:10px;
+    color:var(--paper);
+    font-family:'Archivo',sans-serif;
+    font-size:16px;line-height:1.75;
+    padding:20px 22px;
+    outline:none;
+  }
+  #script:focus{border-color:#39414f}
+  #script::placeholder{color:#4E5666}
+
+  .panel{display:flex;flex-wrap:wrap;align-items:flex-end;gap:26px;border-top:1px solid var(--line);padding-top:18px}
+  .ctrl{display:flex;flex-direction:column;gap:8px;min-width:190px}
+  .ctrl .row{display:flex;align-items:center;gap:12px}
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;width:150px;height:3px;
+    background:var(--line);border-radius:2px;outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:15px;height:15px;border-radius:50%;
+    background:var(--paper);cursor:pointer;
+  }
+  input[type=range]::-moz-range-thumb{
+    width:15px;height:15px;border:0;border-radius:50%;background:var(--paper);cursor:pointer;
+  }
+  .val{font-variant-numeric:tabular-nums;font-size:15px;font-weight:500;min-width:62px}
+
+  .readout{margin-left:auto;text-align:right;display:flex;flex-direction:column;gap:6px}
+  .readout .big{font-size:34px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1}
+  .readout .big.good{color:var(--ok)}
+  .readout .sub{font-size:13px;color:var(--dim)}
+
+  button{
+    font-family:'Barlow Condensed',sans-serif;
+    text-transform:uppercase;letter-spacing:.14em;font-weight:600;font-size:14px;
+    background:transparent;color:var(--paper);
+    border:1px solid #39414f;border-radius:8px;
+    padding:12px 26px;cursor:pointer;
+    transition:background .15s,border-color .15s;
+  }
+  button:hover:not(:disabled){background:#1A1F29;border-color:#4d5666}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  button.go{background:var(--tally);border-color:var(--tally);color:#20160A}
+  button.go:hover:not(:disabled){background:#F2B052;border-color:#F2B052}
+  .toggles{display:flex;gap:10px}
+  .toggle{padding:10px 16px;font-size:13px}
+  .toggle[aria-pressed="true"]{background:#1A1F29;border-color:var(--tally);color:var(--tally)}
+
+  .foot{
+    display:flex;flex-wrap:wrap;gap:6px 20px;
+    font-size:12px;color:#5A6273;
+    border-top:1px solid var(--line);padding-top:12px;
+  }
+  .foot b{color:var(--dim);font-weight:500}
+
+  /* ---------- prompter screen ---------- */
+  #prompter{display:none;height:100%;position:relative;background:var(--stage)}
+  #prompter.live{display:block}
+  #stage{
+    height:100%;overflow:hidden;position:relative;
+    -webkit-mask-image:linear-gradient(to bottom,transparent 0px,transparent var(--m0,20%),#000 var(--m1,30%),#000 var(--m2,55%),transparent var(--m3,62%));
+    mask-image:linear-gradient(to bottom,transparent 0px,transparent var(--m0,20%),#000 var(--m1,30%),#000 var(--m2,55%),transparent var(--m3,62%));
+  }
+  #stage.mirror #track{transform:scaleX(-1)}
+  #track{
+    padding:0 6vw;
+    font-size:52px;
+    line-height:1.5;
+    font-weight:500;
+    letter-spacing:.005em;
+    white-space:pre-wrap;
+    word-break:break-word;
+  }
+  #track p{margin:0 0 .85em}
+  .readline{
+    position:absolute;left:0;right:0;top:55%;
+    pointer-events:none;
+    border-top:1px solid rgba(232,163,61,.28);
+  }
+  .readline::before,.readline::after{
+    content:"";position:absolute;top:-7px;width:14px;height:14px;
+    border:2px solid var(--tally);
+  }
+  .readline::before{left:14px;border-right:0;border-bottom:0}
+  .readline::after{right:14px;border-left:0;border-bottom:0}
+
+  #hud{
+    position:absolute;left:0;right:0;bottom:0;
+    display:flex;align-items:center;gap:18px;
+    padding:14px 22px;
+    background:linear-gradient(transparent,rgba(12,14,19,.92) 45%);
+    font-variant-numeric:tabular-nums;
+  }
+  #hud .time{font-size:16px;font-weight:500}
+  #hud .time .of{color:var(--dim);font-weight:400}
+  #bar{flex:1;height:2px;background:var(--line);border-radius:2px;overflow:hidden}
+  #fill{height:100%;width:0;background:var(--tally)}
+  #hud .keys{font-family:'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.1em;font-size:12px;color:var(--dim)}
+  #hud.hidden{opacity:0;transition:opacity .4s}
+
+  #count{
+    position:absolute;inset:0;display:none;
+    align-items:center;justify-content:center;
+    background:rgba(12,14,19,.94);
+    font-size:140px;font-weight:500;color:var(--tally);
+    font-variant-numeric:tabular-nums;
+  }
+  #count.show{display:flex}
+
+  @media (max-width:700px){
+    #track{font-size:34px;padding:0 7vw}
+    .readout .big{font-size:26px}
+    .panel{gap:16px}
+  }
+</style>
+</head>
+<body>
+
+<section id="setup">
+  <div class="masthead">
+    <div class="lamp" id="lamp"></div>
+    <h1>Teleprompter</h1>
+    <span class="label" style="margin-left:auto">Paste your script, set the pace, hit start</span>
+  </div>
+
+  <textarea id="script" spellcheck="false" placeholder="Paste your script here.
+
+Leave a blank line between paragraphs — they'll be spaced apart on screen so you can find your place easily.
+
+Around 350 words at 140 words per minute lands at about 2 minutes 30 seconds."></textarea>
+
+  <div class="panel">
+    <div class="ctrl">
+      <span class="label">Pace</span>
+      <div class="row">
+        <input type="range" id="wpm" min="90" max="200" step="5" value="140" />
+        <span class="val" id="wpmVal">140 wpm</span>
+      </div>
+    </div>
+
+    <div class="ctrl" style="min-width:170px">
+      <span class="label">Text size</span>
+      <div class="row">
+        <input type="range" id="size" min="28" max="86" step="2" value="52" />
+        <span class="val" id="sizeVal">52 px</span>
+      </div>
+    </div>
+
+    <div class="ctrl" style="min-width:170px">
+      <span class="label">Preview</span>
+      <div class="row">
+        <input type="range" id="preview" min="0" max="300" step="10" value="0" />
+        <span class="val" id="previewVal">None</span>
+      </div>
+    </div>
+
+    <div class="ctrl" style="min-width:170px">
+      <span class="label">Fade out at</span>
+      <div class="row">
+        <input type="range" id="exit" min="0" max="45" step="5" value="20" />
+        <span class="val" id="exitVal">20%</span>
+      </div>
+    </div>
+
+    <div class="ctrl" style="min-width:auto">
+      <span class="label">Display</span>
+      <div class="toggles">
+        <button class="toggle" id="mirror" aria-pressed="false">Mirror</button>
+        <button class="toggle" id="full" aria-pressed="false">Full screen</button>
+      </div>
+    </div>
+
+    <div class="readout">
+      <span class="big" id="est">0:00</span>
+      <span class="sub" id="words">0 words</span>
+    </div>
+
+    <button class="go" id="start" disabled>Start</button>
+  </div>
+
+  <div class="foot">
+    <span>Your script stays on this device. Nothing is uploaded to a server.</span>
+    <span><b>Space</b> pause · <b>&uarr;&darr;</b> pace · <b>R</b> restart · <b>M</b> mirror · <b>F</b> full screen · <b>Esc</b> back</span>
+  </div>
+</section>
+
+<section id="prompter">
+  <div id="stage">
+    <div id="track"></div>
+  </div>
+  <div class="readline" id="line"></div>
+  <div id="count"></div>
+  <div id="hud">
+    <span class="time"><span id="elapsed">0:00</span> <span class="of">/ <span id="total">0:00</span></span></span>
+    <div id="bar"><div id="fill"></div></div>
+    <span class="keys">Space pause &nbsp;·&nbsp; ↑↓ pace &nbsp;·&nbsp; R restart &nbsp;·&nbsp; Esc edit</span>
+  </div>
+</section>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var setup=$('setup'), prompter=$('prompter'), stage=$('stage'), track=$('track');
+
+  var READ = 0.55, FADE = 90;
+
+  var state = {
+    wpm:140, size:52, mirror:false, preview:0, exit:20,
+    running:false, scrolled:0, distance:0, duration:0, last:0, raf:null
+  };
+
+  var KEY = 'teleprompter.v1';
+
+  function save(){
+    try{
+      localStorage.setItem(KEY, JSON.stringify({
+        text:$('script').value, wpm:state.wpm, size:state.size,
+        preview:state.preview, exit:state.exit
+      }));
+    }catch(err){}
+  }
+
+  function restore(){
+    var s;
+    try{ s = JSON.parse(localStorage.getItem(KEY) || 'null'); }catch(err){}
+    if (!s) return;
+    if (s.text) $('script').value = s.text;
+    if (s.wpm){ state.wpm = s.wpm; $('wpm').value = s.wpm; $('wpmVal').textContent = s.wpm + ' wpm'; }
+    if (s.size){ state.size = s.size; $('size').value = s.size; $('sizeVal').textContent = s.size + ' px'; track.style.fontSize = s.size + 'px'; }
+    if (typeof s.preview === 'number'){
+      state.preview = s.preview; $('preview').value = s.preview;
+      $('previewVal').textContent = s.preview === 0 ? 'None' : s.preview + ' px';
+    }
+    if (typeof s.exit === 'number'){
+      state.exit = s.exit; $('exit').value = s.exit;
+      $('exitVal').textContent = s.exit === 0 ? 'Top' : s.exit + '%';
+    }
+  }
+
+  function words(t){
+    var m = t.trim().match(/\S+/g);
+    return m ? m.length : 0;
+  }
+  function clock(s){
+    s = Math.max(0, Math.round(s));
+    return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+  }
+
+  function refresh(){
+    var n = words($('script').value);
+    var secs = n ? n / state.wpm * 60 : 0;
+    $('words').textContent = n + (n===1 ? ' word' : ' words');
+    $('est').textContent = clock(secs);
+    $('est').classList.toggle('good', secs>=120 && secs<=180);
+    $('start').disabled = n === 0;
+    save();
+  }
+
+  $('script').addEventListener('input', refresh);
+
+  $('wpm').addEventListener('input', function(e){
+    state.wpm = +e.target.value;
+    $('wpmVal').textContent = state.wpm + ' wpm';
+    refresh();
+  });
+
+  $('size').addEventListener('input', function(e){
+    state.size = +e.target.value;
+    $('sizeVal').textContent = state.size + ' px';
+    track.style.fontSize = state.size + 'px';
+    save();
+  });
+
+  $('preview').addEventListener('input', function(e){
+    state.preview = +e.target.value;
+    $('previewVal').textContent = state.preview === 0 ? 'None' : state.preview + ' px';
+    setMask(); save();
+  });
+
+  $('exit').addEventListener('input', function(e){
+    state.exit = +e.target.value;
+    $('exitVal').textContent = state.exit === 0 ? 'Top' : state.exit + '%';
+    setMask(); save();
+  });
+
+  function setMask(){
+    var h = stage.clientHeight || window.innerHeight;
+    var line = h * READ;
+    var reveal = line + state.preview;
+    var out = h * (state.exit/100);
+    var outEnd = Math.min(out + FADE, reveal - 24);
+    stage.style.setProperty('--m0', Math.round(out) + 'px');
+    stage.style.setProperty('--m1', Math.round(outEnd) + 'px');
+    stage.style.setProperty('--m2', Math.round(reveal) + 'px');
+    stage.style.setProperty('--m3', Math.round(reveal + FADE) + 'px');
+    $('line').style.top = Math.round(line) + 'px';
+  }
+
+  $('mirror').addEventListener('click', function(){
+    state.mirror = !state.mirror;
+    this.setAttribute('aria-pressed', state.mirror);
+    stage.classList.toggle('mirror', state.mirror);
+  });
+
+  $('full').addEventListener('click', function(){
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(function(){});
+  });
+  document.addEventListener('fullscreenchange', function(){
+    $('full').setAttribute('aria-pressed', !!document.fullscreenElement);
+  });
+
+  function build(){
+    var text = $('script').value.trim();
+    track.innerHTML = '';
+    text.split(/\n\s*\n/).forEach(function(para){
+      var p = document.createElement('p');
+      p.textContent = para.replace(/\n/g,' ').trim();
+      track.appendChild(p);
+    });
+    track.style.fontSize = state.size + 'px';
+
+    setMask();
+    var h = stage.clientHeight;
+    var top = h * READ;
+    track.style.paddingTop = top + 'px';
+    track.style.paddingBottom = (h - top) + 'px';
+
+    state.distance = track.scrollHeight - h;
+    state.duration = words(text) / state.wpm * 60;
+    state.scrolled = 0;
+    stage.scrollTop = 0;
+    $('total').textContent = clock(state.duration);
+    paint();
+  }
+
+  function paint(){
+    var frac = state.distance > 0 ? state.scrolled / state.distance : 0;
+    $('fill').style.width = (frac*100) + '%';
+    $('elapsed').textContent = clock(frac * state.duration);
+  }
+
+  function tick(now){
+    if (!state.running) return;
+    var dt = (now - state.last)/1000;
+    state.last = now;
+    var speed = state.duration > 0 ? state.distance/state.duration : 0;
+    state.scrolled = Math.min(state.distance, state.scrolled + speed*dt);
+    stage.scrollTop = state.scrolled;
+    paint();
+    if (state.scrolled >= state.distance){ state.running=false; showHud(); return; }
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function play(){
+    if (state.scrolled >= state.distance) state.scrolled = 0;
+    state.running = true;
+    state.last = performance.now();
+    $('lamp').classList.add('on');
+    state.raf = requestAnimationFrame(tick);
+    hideHudSoon();
+  }
+  function pause(){
+    state.running = false;
+    cancelAnimationFrame(state.raf);
+    showHud();
+  }
+
+  var hudTimer;
+  function showHud(){ $('hud').classList.remove('hidden'); clearTimeout(hudTimer); }
+  function hideHudSoon(){
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(function(){ if(state.running) $('hud').classList.add('hidden'); }, 2500);
+  }
+
+  function countdown(n){
+    var el = $('count');
+    el.classList.add('show');
+    el.textContent = n;
+    setTimeout(function(){
+      if (n > 1) countdown(n-1);
+      else { el.classList.remove('show'); play(); }
+    }, 800);
+  }
+
+  $('start').addEventListener('click', function(){
+    prompter.classList.add('live');
+    setup.style.display = 'none';
+    build();
+    countdown(3);
+  });
+
+  function backToEdit(){
+    pause();
+    $('lamp').classList.remove('on');
+    prompter.classList.remove('live');
+    setup.style.display = 'grid';
+  }
+
+  stage.addEventListener('click', function(){ state.running ? pause() : play(); });
+
+  stage.addEventListener('wheel', function(e){
+    if (state.running) return;
+    state.scrolled = Math.max(0, Math.min(state.distance, state.scrolled + e.deltaY));
+    stage.scrollTop = state.scrolled;
+    paint();
+  }, {passive:true});
+
+  var touchY = null;
+  stage.addEventListener('touchstart', function(e){
+    if (!state.running) touchY = e.touches[0].clientY;
+  }, {passive:true});
+
+  stage.addEventListener('touchmove', function(e){
+    if (state.running || touchY === null) return;
+    var y = e.touches[0].clientY;
+    state.scrolled = Math.max(0, Math.min(state.distance, state.scrolled + (touchY - y)));
+    touchY = y;
+    stage.scrollTop = state.scrolled;
+    paint();
+  }, {passive:true});
+
+  stage.addEventListener('touchend', function(){ touchY = null; }, {passive:true});
+
+  document.addEventListener('keydown', function(e){
+    if (!prompter.classList.contains('live')) return;
+    var k = e.key;
+    if (k === ' '){ e.preventDefault(); state.running ? pause() : play(); }
+    else if (k === 'Escape'){ backToEdit(); }
+    else if (k === 'r' || k === 'R'){ state.scrolled = 0; stage.scrollTop = 0; paint(); }
+    else if (k === 'ArrowUp' || k === 'ArrowDown'){
+      e.preventDefault();
+      var d = k === 'ArrowUp' ? 5 : -5;
+      state.wpm = Math.max(90, Math.min(200, state.wpm + d));
+      $('wpm').value = state.wpm;
+      $('wpmVal').textContent = state.wpm + ' wpm';
+      var remainingFrac = state.distance > 0 ? state.scrolled/state.distance : 0;
+      state.duration = words($('script').value) / state.wpm * 60;
+      $('total').textContent = clock(state.duration);
+      $('elapsed').textContent = clock(remainingFrac * state.duration);
+      showHud(); hideHudSoon();
+    }
+    else if (k === 'm' || k === 'M'){ $('mirror').click(); }
+    else if (k === 'f' || k === 'F'){ $('full').click(); }
+  });
+
+  window.addEventListener('resize', function(){
+    if (prompter.classList.contains('live')){
+      var frac = state.distance > 0 ? state.scrolled/state.distance : 0;
+      build();
+      state.scrolled = frac * state.distance;
+      stage.scrollTop = state.scrolled;
+      paint();
+    }
+  });
+
+  restore();
+  refresh();
+})();
+</script>
+</body>
+</html>
